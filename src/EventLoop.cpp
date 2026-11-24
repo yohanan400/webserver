@@ -60,6 +60,7 @@ void EventLoop::loop(Router& router)
                     auto shared_socket = std::make_shared<SSLSocket>(SSLSocket(std::move(new_socket)));
 
                     addConnection(shared_socket);
+                    Logger::info("Connection accepted, fd " + std::to_string(shared_socket->getFd()));
                 }
                 catch (std::exception& e)
                 {
@@ -82,64 +83,61 @@ void EventLoop::loop(Router& router)
 
                 _threadPool.submit([shared_socket, &router, this]()
                 {
-                    Logger::info("Socket accepted " + std::to_string(shared_socket->getFd()));
+                    Logger::debug("Handling readable event on fd " + std::to_string(shared_socket->getFd()));
                     constexpr size_t MAX_BUFFER_SIZE = 4096;
 
                     try
                     {
+                        std::string buffer(MAX_BUFFER_SIZE, '\0');
+                        ssize_t result;
                         while (true)
                         {
-                            std::string buffer(MAX_BUFFER_SIZE, '\0');
-                            ssize_t result;
-                            while (true)
-                            {
-                                result = shared_socket->recv(buffer.data(), MAX_BUFFER_SIZE, 0);
-                                if (result > 0) shared_socket->_buffer += buffer.substr(0, result);
-                                else break;
-                            }
+                            result = shared_socket->recv(buffer.data(), MAX_BUFFER_SIZE, 0);
+                            if (result > 0) shared_socket->_buffer += buffer.substr(0, result);
+                            else break;
+                        }
 
-                            if (result == 0)
+                        if (result == 0)
+                        {
+                            Logger::info("Connection closed by client");
+                            removeConnection(shared_socket);
+                            return;
+                        }
+
+                        if (result == -1)
+                        {
+                            if (errno == EAGAIN)
                             {
-                                Logger::info("Connection closed by client");
+                                if (shared_socket->_buffer.find("\r\n\r\n") == std::string::npos)
+                                {
+                                    Logger::info("EAGAIN received before reading all. Pause socket reading.");
+                                    return;
+                                }
+                            }
+                            else
+                            {
+                                Logger::error("Error occur while tring to receive data!");
                                 removeConnection(shared_socket);
-                                break;
+                                return;
                             }
+                        }
 
-                            if (result == -1)
-                            {
-                                if (errno == EAGAIN)
-                                {
-                                    if (shared_socket->_buffer.find("\r\n\r\n") == std::string::npos)
-                                    {
-                                        Logger::info("EAGAIN received before reading all. Pause socket reading.");
-                                        continue;
-                                    }
-                                }
-                                else
-                                {
-                                    Logger::error("Error occur while tring to receive data!");
-                                    removeConnection(shared_socket);
-                                    break;
-                                }
-                            }
+                        Logger::info("recv success!");
+                        Logger::info(shared_socket->_buffer);
 
-                            Logger::info("recv success!");
-                            Logger::info(shared_socket->_buffer);
+                        HttpParser parser;
+                        HttpRequest request = parser.parse(shared_socket->_buffer);
 
-                            HttpParser parser;
-                            HttpRequest request = parser.parse(shared_socket->_buffer);
-
-                            shared_socket->_buffer.clear();
+                        shared_socket->_buffer.clear();
 
                         HttpResponse response;
                         _middleware.execute(request, response, shared_socket,
-                                    [&router, request, &response, shared_socket]()
-                                    {
-                                        router.route(request, response, shared_socket);
-                                        const std::string res = response.toString();
-                                        shared_socket->send( res.c_str(), res.length(), 0);
-                                    });
-                        }
+                                [&router, request, &response, shared_socket]()
+                                {
+                                    router.route(request, response, shared_socket);
+                                    const std::string res = response.toString();
+                                    shared_socket->send( res.c_str(), res.length(), 0);
+                                });
                     }
                     catch (std::exception& e)
                     {
