@@ -51,13 +51,13 @@ ssize_t SSLSocket::recv(void *buf, const size_t len, int flags)
     if (err == SSL_ERROR_SYSCALL)
     {
         /*
-         * SSL_ERROR_SYSCALL handling for specific errno values:
-         * 1. errno == 0: Unexpected EOF. The peer closed the underlying TCP connection
-         *    without sending a TLS close_notify alert (common in OpenSSL < 1.1.1e).
-         * 2. errno == EAGAIN / EWOULDBLOCK: Usually caused by a blocking socket hitting
-         *    SO_RCVTIMEO/SO_SNDTIMEO, a stale errno from a prior syscall, or a custom BIO
-         *    failing to set BIO_FLAGS_SHOULD_RETRY.
-         */
+         * SSL_ERROR_SYSCALL: a system call under OpenSSL failed, and errno holds the
+         * reason (e.g. ECONNRESET when the peer resets the connection).
+         * errno can also be 0 or a stale EAGAIN/EWOULDBLOCK, when no real syscall
+         * failure happened. Map those to EIO, so the EventLoop never mistakes a
+         * real error for "no data yet" (EAGAIN).
+         * (A close without close_notify is handled in the SSL_ERROR_SSL branch.)
+        */
         const int savedErrno = errno == 0 || errno == EAGAIN || errno == EWOULDBLOCK ? EIO : errno;
         Logger::debug("SSL_ERROR_SYSCALL: Connection closed improperly.");
         errno = savedErrno;
@@ -71,11 +71,12 @@ ssize_t SSLSocket::recv(void *buf, const size_t len, int flags)
         if ( ERR_GET_REASON(error) == SSL_R_UNEXPECTED_EOF_WHILE_READING)
         {
             Logger::debug("SSL_ERROR_SSL: The client had closed the connection without close_notify");
-        } else {
-            char ssl_err_buf[256];
-            ERR_error_string_n(error, ssl_err_buf, sizeof(ssl_err_buf));
-            Logger::error("SSL_ERROR_SSL: SSL connection closed improperly: \n" + std::string(ssl_err_buf));
+            return 0;
         }
+
+        char ssl_err_buf[256];
+        ERR_error_string_n(error, ssl_err_buf, sizeof(ssl_err_buf));
+        Logger::error("SSL_ERROR_SSL: SSL connection closed improperly: \n" + std::string(ssl_err_buf));
 
         errno = EPROTO;
         return -1;

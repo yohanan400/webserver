@@ -38,6 +38,7 @@ const std::unordered_map<std::string, std::string> mimeTypes = {
 
 int main()
 {
+    Logger::setLogLevel(LogLevel::DEBUG);
     Logger::info("WebServer starting...");
 
     try

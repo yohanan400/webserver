@@ -26,7 +26,7 @@ void EventLoop::addConnection(std::shared_ptr<SSLSocket> conn)
 {
     std::lock_guard<std::mutex> lock(_mutex);
     epoll_event ev;
-    ev.events = EPOLLIN | EPOLLET;
+    ev.events = EPOLLIN | EPOLLET | EPOLLONESHOT;
     ev.data.fd = conn->getFd();
     int flags = fcntl(conn->getFd(), F_GETFL, 0);
     fcntl(conn->getFd(), F_SETFL, flags | O_NONBLOCK);
@@ -40,6 +40,14 @@ void EventLoop::removeConnection(std::shared_ptr<SSLSocket> conn)
     std::lock_guard<std::mutex> lock(_mutex);
     epoll_ctl(_epollFd, EPOLL_CTL_DEL, conn->getFd(), nullptr);
     _connections.erase(conn->getFd());
+}
+
+void EventLoop::rearmConnection(std::shared_ptr<SSLSocket> conn)
+{
+    epoll_event ev;
+    ev.events = EPOLLIN | EPOLLET | EPOLLONESHOT;
+    ev.data.fd = conn->getFd();
+    if (epoll_ctl(_epollFd, EPOLL_CTL_MOD, conn->getFd(), &ev) == -1) removeConnection(conn);
 }
 
 void EventLoop::loop(Router& router)
@@ -85,6 +93,7 @@ void EventLoop::loop(Router& router)
                 {
                     Logger::debug("Handling readable event on fd " + std::to_string(shared_socket->getFd()));
                     constexpr size_t MAX_BUFFER_SIZE = 4096;
+                    Guard guard(*this, shared_socket);
 
                     try
                     {
@@ -100,6 +109,7 @@ void EventLoop::loop(Router& router)
                         if (result == 0)
                         {
                             Logger::info("Connection closed by client");
+                            guard.set_not_active();
                             removeConnection(shared_socket);
                             return;
                         }
@@ -117,6 +127,7 @@ void EventLoop::loop(Router& router)
                             else
                             {
                                 Logger::error("Error occur while tring to receive data!");
+                                guard.set_not_active();
                                 removeConnection(shared_socket);
                                 return;
                             }
@@ -142,6 +153,7 @@ void EventLoop::loop(Router& router)
                     catch (std::exception& e)
                     {
                         Logger::error("Connection Error: " + std::string(e.what()));
+                        guard.set_not_active();
                         removeConnection(shared_socket);
                     }
                 });

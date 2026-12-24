@@ -1,3 +1,4 @@
 .idea
 /clion-webserver-key
 /clion-webserver-key.pub
+*.pem
