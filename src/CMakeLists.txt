@@ -31,4 +31,7 @@ add_executable(webserver main.cpp
         net/Acceptor.h)
 
 find_package(OpenSSL REQUIRED)
-target_link_libraries(webserver PUBLIC OpenSSL::SSL OpenSSL::Crypto PRIVATE webserver_lib stdc++)
+find_package(Threads REQUIRED)
+
+target_link_libraries(webserver_lib PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+target_link_libraries(webserver PRIVATE webserver_lib stdc++)
