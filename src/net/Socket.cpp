@@ -15,7 +15,7 @@ Socket::Socket()
     }
 }
 
-Socket::Socket(Socket&& other) noexcept : _fd(other._fd)
+Socket::Socket(Socket&& other) noexcept : _fd(other._fd), _ip(std::move(other._ip))
 {
     other._fd = -1;
 }
@@ -31,6 +31,7 @@ Socket& Socket::operator=(Socket&& other) noexcept
         close(_fd);
         _fd = other._fd;
         other._fd = -1;
+        _ip = std::move(other._ip);
     }
 
     return *this;
