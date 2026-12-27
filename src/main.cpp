@@ -16,6 +16,9 @@
 #include "utils/Logger.h"
 #include "router/Router.h"
 #include "utils/RateLimiter.h"
+#include <csignal>
+#include <cstring>
+
 
 const std::unordered_map<std::string, std::string> mimeTypes = {
     {"html", "text/html; charset=utf-8"},
@@ -43,6 +46,19 @@ int main()
 
     try
     {
+        struct sigaction sa{};
+        sa.sa_handler = SIG_IGN;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+
+        if (sigaction(SIGPIPE, &sa, nullptr) == -1) {
+            const int saved_errno = errno;
+            std::string str_error = strerror(saved_errno);
+            std::string error_msg = "sigaction failed - terminate server! " + str_error;
+            Logger::error(error_msg);
+            throw std::runtime_error(error_msg);
+        }
+
         const int cores = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
         ThreadPool thread_pool(cores);
 
